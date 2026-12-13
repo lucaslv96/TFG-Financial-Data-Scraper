@@ -1,182 +1,171 @@
 # TFG Financial Data Scraper
 
-Aplicacion de escritorio desarrollada en Python para consultar, comparar y exportar informacion financiera de empresas cotizadas a partir de tres fuentes: Google Finance, Yahoo Finance y Macrotrends.
+Aplicación de escritorio en Python que obtiene los estados financieros anuales de una empresa cotizada a partir de su ticker (`AAPL`, `SAN`, `TEF`…) en tres fuentes (Google Finance, Yahoo Finance y Macrotrends) y los muestra de forma comparada.
 
-El proyecto nace como Trabajo de Fin de Grado y esta orientado a resolver un problema practico: centralizar datos financieros que normalmente estan dispersos en distintas plataformas, normalizarlos y mostrarlos de forma comparable para facilitar el analisis de balances, cuentas de resultados y flujos de caja.
+Es mi **Trabajo de Fin de Grado** del Grado en Ingeniería Informática en Tecnologías de la Información (Escuela Politécnica de Ingeniería de Gijón, Universidad de Oviedo), presentado en julio de 2025 con el título *«Obtención de datos bursátiles de diferentes páginas web y comparación de estos»*. En diciembre de 2026 lo he puesto al día, porque Google Finance había cambiado de diseño, y he reorganizado el código.
 
-## Utilidad
+## Estado de las fuentes (diciembre de 2026)
 
-La aplicacion permite introducir un ticker bursatil, por ejemplo `AAPL`, `SAN`, `TEF` o `META`, y recuperar datos financieros desde varias fuentes en paralelo. Despues presenta la informacion en una interfaz grafica con tablas, filtros, equivalencias entre metricas y graficos comparativos.
+| Fuente | Cómo se obtiene | Estado |
+|---|---|---|
+| Google Finance | Selenium + Firefox headless, pestaña *Finanzas*, periodo *Anual* | Funciona |
+| Yahoo Finance | Librería `yfinance` (sin scraping) | Funciona |
+| Macrotrends | Selenium + BeautifulSoup | **Bloqueada**: la web exige una verificación humana de Cloudflare. La aplicación lo detecta, muestra un aviso y sigue con las otras dos fuentes. No se intenta saltar la verificación. |
 
-Esta herramienta es util para:
+## Funcionalidades
 
-- Comparar datos financieros de una misma empresa entre proveedores distintos.
-- Detectar diferencias de nomenclatura entre Google Finance, Yahoo Finance y Macrotrends.
-- Analizar estados financieros historicos de los ultimos ejercicios disponibles.
-- Exportar datos a Excel o SQLite para analizarlos posteriormente.
-- Trabajar sin repetir manualmente busquedas en multiples webs financieras.
+- **Búsqueda en paralelo:** consulta las tres fuentes a la vez, con un hilo (`QThread`) por fuente para no bloquear la interfaz.
+- **Ejercicios:** muestra los cuatro últimos ejercicios anuales disponibles. Los años se detectan a partir de los datos, no están escritos en el código.
+- **Tablas por fuente:** separadas en balance, cuenta de resultados y flujo de caja, con un buscador encima de cada tabla.
+- **Ticker alternativo:** si una fuente no devuelve datos, se puede repetir la búsqueda solo en esa fuente con otro ticker.
+- **Datos equivalentes:** una pestaña pone juntos los conceptos equivalentes de las tres fuentes (por ejemplo *Ingresos* / *Operating Revenue* / *Revenue*) y permite filtrar por año.
+- **Gráficos comparativos:** al pulsar un concepto se abre un gráfico de Matplotlib con los valores de cada fuente.
+  - Puede ser de líneas, barras o áreas.
+  - Incluye una opción para escalar las series.
+  - El gráfico se puede guardar como imagen.
+- **Equivalencias editables:** un diálogo permite cambiar el nombre con el que se muestra cada concepto y restaurar los valores por defecto. Se guardan en una base de datos SQLite local.
+- **Exportar e importar:** en Excel (`.xlsx`, una hoja por fuente) y SQLite (`.sqlite`, una tabla por fuente). Un archivo exportado se puede volver a abrir sin conexión.
+- **Línea de comandos:** CLI para consultar y exportar sin abrir la interfaz.
 
-## Funcionalidades principales
+## Tecnologías
 
-- Busqueda multi-fuente por ticker.
-- Scraping automatizado de Google Finance con Selenium y Firefox headless.
-- Extraccion de datos de Yahoo Finance mediante `yfinance`.
-- Scraping de Macrotrends con Selenium y BeautifulSoup.
-- Ejecucion paralela de busquedas mediante `QThread` para mantener fluida la interfaz.
-- Normalizacion de datos en `pandas.DataFrame`.
-- Deteccion dinamica de ejercicios disponibles, evitando depender de anos escritos a mano.
-- Separacion de informacion por tipo de estado financiero:
-  - Balance.
-  - Cuenta de resultados.
-  - Flujo de caja.
-- Tabla de equivalencias editable entre metricas de distintas fuentes.
-- Visualizacion comparada de datos equivalentes.
-- Graficos interactivos con Matplotlib:
-  - Lineas.
-  - Barras.
-  - Areas.
-  - Opcion de normalizacion para comparar escalas.
-- Exportacion e importacion en:
-  - Excel (`.xlsx`) con varias hojas.
-  - SQLite (`.sqlite`) con tablas por fuente.
-- Tests unitarios, pruebas de integracion y pruebas de rendimiento.
-- Integracion continua con GitHub Actions y analisis SonarCloud.
-- Inicializacion local de equivalencias sin depender de una llamada de red en el primer arranque.
-
-## Tecnologias utilizadas
-
-| Tecnologia | Uso en el proyecto |
+| Tecnología | Uso |
 |---|---|
-| Python | Lenguaje principal de la aplicacion |
-| PyQt5 | Interfaz grafica de escritorio |
-| Selenium | Automatizacion web y scraping de Google Finance y Macrotrends |
-| Firefox Headless | Navegador utilizado por Selenium |
-| BeautifulSoup4 | Parseo de HTML en Macrotrends |
-| yfinance | Obtencion de datos financieros desde Yahoo Finance |
-| pandas | Limpieza, transformacion y modelado tabular de datos |
-| NumPy | Normalizacion y preparacion de datos numericos para graficos |
-| Matplotlib | Visualizacion de comparativas financieras |
-| SQLite | Persistencia local de equivalencias y exportacion de datos |
-| OpenPyXL | Lectura y escritura de archivos Excel |
-| Pytest | Tests unitarios |
-| GitHub Actions | Integracion continua |
-| SonarCloud | Analisis de calidad de codigo |
+| Python 3 | Lenguaje principal |
+| PyQt5 | Interfaz gráfica |
+| Selenium + Firefox (geckodriver) | Navegación automatizada en Google Finance y Macrotrends |
+| BeautifulSoup4 | Parseo del HTML de Macrotrends |
+| yfinance | Datos de Yahoo Finance |
+| pandas / NumPy | Tratamiento de los datos |
+| Matplotlib | Gráficos |
+| SQLite (`sqlite3`) | Equivalencias y exportación |
+| openpyxl | Lectura y escritura de Excel |
+| pytest | Tests |
+| GitHub Actions + SonarCloud | Integración continua y análisis de código |
 
-## Arquitectura
-
-El proyecto sigue una estructura basada en MVC, separando interfaz, logica de negocio, modelo de datos y adquisicion externa:
+## Estructura
 
 ```text
-view/          Interfaz de usuario con PyQt5
-controller/    Coordinacion de busquedas, tablas, equivalencias y graficos
-model/         Persistencia, transformacion de datos e import/export
-scrapers/      Conectores con Google Finance, Yahoo Finance y Macrotrends
-tests/         Tests unitarios, integracion y rendimiento
+main.py                     Lanza la interfaz gráfica
+financial_scraper/
+├── config.py               Rutas, tiempos de espera, pausa entre peticiones, URLs y selectores
+├── cli.py, __main__.py     Línea de comandos
+├── fetching/               Navegador (Selenium), reintentos y detección de Cloudflare
+├── sources/                Una fuente por módulo: navegación + parseo (funciones puras)
+├── models/                 Resultado de cada fuente y catálogo de campos y equivalencias
+├── processing/             Filtrado por tipo de estado, tabla comparativa y conversión de valores
+├── storage/                Base de datos de equivalencias y exportación/importación
+└── ui/                     Interfaz PyQt5 (vistas, controladores y modelos de tabla)
+tests/
+├── test_*.py               Tests unitarios (sin red ni navegador)
+├── fixtures/               HTML usado por los tests
+└── manual/                 Prueba de flujo completo y de rendimiento (usan red)
+data/
+├── db/                     equivalencias.sqlite (se crea al arrancar)
+└── export/                 Archivos exportados
 ```
 
-Flujo principal:
+Cada fuente devuelve un resultado con los datos, un aviso opcional y el nombre de la empresa. Si una fuente falla, el error se registra y las demás siguen funcionando.
 
-```text
-Ticker introducido por el usuario
-        |
-        v
-Controlador principal
-        |
-        v
-Workers en paralelo con QThread
-        |
-        +--> Google Finance Scraper
-        +--> Yahoo Finance Scraper
-        +--> Macrotrends Scraper
-        |
-        v
-Normalizacion con pandas
-        |
-        v
-Tablas, equivalencias, graficos y exportaciones
-```
-
-## Estructura del proyecto
-
-```text
-TFG/
-|-- main.py
-|-- config.py
-|-- pyproject.toml
-|-- requirements.txt
-|-- controller/
-|-- model/
-|-- scrapers/
-|-- view/
-|-- tests/
-|-- data/
-|   |-- db/
-|   `-- export/
-`-- resources/
-```
-
-## Instalacion
+## Instalación
 
 Requisitos:
 
-- Python 3.9 o superior.
-- Firefox instalado.
-- Entorno con soporte grafico para ejecutar la interfaz PyQt5.
-
-Instalacion recomendada:
+- Python 3.11 o superior.
+- Firefox instalado. Selenium descarga automáticamente geckodriver.
+- Un entorno gráfico para la interfaz. La CLI no lo necesita.
 
 ```bash
-pip install -e .
-```
-
-Tambien se puede instalar usando:
-
-```bash
+git clone https://github.com/lucaslv96/TFG-Financial-Data-Scraper.git
+cd TFG-Financial-Data-Scraper
+python -m venv .venv
+source .venv/bin/activate        # En Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-## Ejecucion
+`requirements.txt` instala el propio paquete en modo editable junto con pytest. Las versiones de las dependencias están fijadas en `pyproject.toml`.
+
+## Uso
+
+### Interfaz gráfica
 
 ```bash
 python main.py
 ```
 
-Al iniciar, la aplicacion crea automaticamente la base de datos local de equivalencias en `data/db/equivalencias.sqlite` si todavia no existe.
+Escribe un ticker y pulsa *Buscar* o Enter. Desde el menú *Archivo* se puede exportar, importar y abrir el diálogo de equivalencias.
+
+### Línea de comandos
+
+```bash
+# Consultar las tres fuentes y mostrar la tabla de datos equivalentes
+python -m financial_scraper AAPL
+
+# Solo Google y Yahoo, exportando a Excel y SQLite (data/export/SAN.xlsx y SAN.sqlite)
+python -m financial_scraper SAN --sources google yahoo --export xlsx sqlite
+
+# Sin tabla comparativa y con menos mensajes
+python -m financial_scraper TEF --no-compare --log-level WARNING
+```
+
+Resultado abreviado de `python -m financial_scraper AAPL`:
+
+```text
+AAPL - Apple Inc.
+
+Resumen por fuente
+  - Google Finance  64 filas
+  - Yahoo Finance   156 filas
+  - Macrotrends     sin datos  (Macrotrends ha bloqueado el acceso automatizado con una verificación anti-bots de Cloudflare. ...)
+
+Cuenta de resultados
+     Fuente             Datos            2026            2025            2024            2023
+     Google          Ingresos    478,83 mil M    416,16 mil M    391,04 mil M    383,29 mil M
+      Yahoo Operating Revenue  478834000000.0  416161000000.0  391035000000.0  383285000000.0
+Macrotrends           Revenue             N/A             N/A             N/A             N/A
+...
+```
 
 ## Tests
 
-Tests unitarios sin dependencia de red, Firefox ni display:
-
 ```bash
-pytest tests/test_unit.py -v
+pytest
 ```
 
-Prueba completa de flujo:
+Los tests unitarios no usan red ni navegador. Comprueban:
+
+- El parseo de las tablas de Google Finance, con HTML real capturado de AAPL.
+- La detección de la página de Cloudflare, con su texto real.
+- El parseo de Macrotrends, con una tabla **sintética**, porque el bloqueo impide capturar una real.
+- La conversión del formato de yfinance.
+- Los filtros por tipo de estado y la tabla comparativa.
+- La conversión de valores a números.
+- La base de datos de equivalencias.
+- La exportación e importación.
+
+Las pruebas manuales necesitan conexión y Firefox:
 
 ```bash
-python tests/integration_test.py
+python tests/manual/integration_test.py   # búsqueda → exportar → importar → filtrar
+python tests/manual/performance_tests.py  # tiempos de búsqueda y de exportación/importación
 ```
 
-Pruebas de rendimiento:
+## Limitaciones conocidas
 
-```bash
-python tests/performance_tests.py
-```
+- **Macrotrends:** no devuelve datos mientras mantenga la verificación de Cloudflare. Solo se pueden ver sus datos importando un archivo exportado antes.
+- **Cambios de diseño en Google Finance:** el scraping depende del HTML de la página. Si Google la cambia, hay que actualizar los selectores en `config.py`. La página se carga en español, así que los importes llegan como texto (por ejemplo `478,83 mil M`).
+- **Bolsas en Google Finance:** se prueba una lista fija de bolsas (NASDAQ, NYSE, BME, LON…). Si el valor cotiza en otra, Google no lo encuentra.
+- **Yahoo Finance:** los estados anuales de `yfinance` ya no incluyen *Total Revenue* ni *EBITDA*, así que se usan *Operating Revenue* y *Normalized EBITDA*. En algunas empresas, como los bancos, estos conceptos no coinciden con los de Google o directamente no existen.
+- **Periodo:** solo datos anuales y solo los cuatro últimos ejercicios. No hay datos trimestrales.
+- **Formatos sin unificar:** cada fuente muestra sus valores en su formato (texto, unidades o millones de dólares). Solo el gráfico los convierte a números para compararlos.
+- **Equivalencias:** editar una equivalencia solo cambia el nombre que se muestra, no el campo que se busca en cada fuente.
+- **Tiempo de búsqueda:** al usar un navegador real, una búsqueda tarda entre 10 y 30 segundos según el ticker.
 
-Las pruebas de integracion y rendimiento pueden requerir conexion a internet y Firefox disponible para Selenium.
+## Scraping responsable
 
-## Que demuestra este proyecto
-
-- Desarrollo de una aplicacion de escritorio completa con Python y PyQt5.
-- Integracion de multiples fuentes de datos externas con estrategias distintas: API, scraping dinamico y parseo HTML.
-- Uso de hilos para ejecutar tareas costosas sin bloquear la interfaz.
-- Filtrado local de datos ya descargados para evitar llamadas de red innecesarias desde la UI.
-- Limpieza, transformacion y comparacion de datos financieros con pandas.
-- Persistencia local con SQLite y exportacion a formatos reutilizables.
-- Diseno de una arquitectura modular con separacion entre vista, controlador, modelo y scrapers.
-- Creacion de tests unitarios con mocks para aislar dependencias pesadas.
-- Configuracion de CI con GitHub Actions y analisis de calidad con SonarCloud.
-
-## Nota
-
-El acceso a fuentes externas puede variar con el tiempo porque depende de la disponibilidad de las paginas, cambios en su HTML o limitaciones de los proveedores. Por ello, el proyecto incluye importacion y exportacion de datos para poder trabajar tambien con resultados previamente guardados.
+- **Robots.txt:** consulté el `robots.txt` de Google y de Macrotrends en diciembre de 2026. Para un agente genérico (`User-agent: *`), ninguno prohíbe las rutas que usa la aplicación.
+- **Términos de uso:** el `robots.txt` no sustituye a los términos de uso de cada web. Si quieres usar la herramienta, revisa esos términos.
+- **Volumen de peticiones:** la aplicación solo carga páginas cuando el usuario busca un ticker. Espera al menos 1 s entre cargas (`DELAY_BETWEEN_REQUESTS`) y si una carga falla hace como máximo 3 intentos, con esperas crecientes entre ellos (`RETRY_ATTEMPTS`).
+- **Verificaciones anti-bots:** no se evitan ni se resuelven. Si una web muestra una, como hace Cloudflare en Macrotrends, la aplicación deja esa fuente y avisa.
+- **Cookies:** la aplicación acepta el aviso de cookies de Google para poder ver la página.
+- **Finalidad:** es un proyecto académico y personal. No está pensado para descargas masivas ni para redistribuir los datos.
