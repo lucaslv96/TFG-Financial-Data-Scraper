@@ -4,20 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tfg-financial-scraper"
-version = "0.1.0"
-requires-python = ">=3.9"
+version = "1.0.0"
+description = "Agregación y comparación de estados financieros de Google Finance, Yahoo Finance y Macrotrends (TFG)."
+requires-python = ">=3.11"
 dependencies = [
-    "pandas",
-    "selenium",
-    "PyQt5",
-    "matplotlib",
-    "yfinance",
-    "openpyxl",
-    "numpy",
-    "beautifulsoup4",
-    "requests",
+    "pandas==3.1.2",
+    "numpy==2.5.5",
+    "selenium==4.55.0",
+    "beautifulsoup4==4.15.0",
+    "yfinance==1.8.0",
+    "openpyxl==3.1.5",
+    "matplotlib==3.11.2",
+    "PyQt5==5.15.11",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+financial-scraper = "financial_scraper.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["controller*", "model*", "view*", "scrapers*"]
+include = ["financial_scraper*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["tests/manual", "tests/fixtures"]
