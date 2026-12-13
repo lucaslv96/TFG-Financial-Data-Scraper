@@ -29,5 +29,4 @@ htmlcov/
 .idea/
 .vscode/
 *.iml
-.claude/
 performance_reports/
