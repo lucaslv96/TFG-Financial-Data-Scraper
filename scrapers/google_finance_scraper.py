@@ -1,4 +1,5 @@
 import logging
+import re
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
@@ -8,12 +9,75 @@ from bs4 import BeautifulSoup
 import pandas as pd
 
 
+# Número de ejercicios anuales que se conservan (los más recientes)
+NUM_ANIOS = 4
+
+# Pestañas de la sección "Finanzas" de Google Finance y prefijo que se añade
+# a cada fila para distinguir el estado financiero de origen.
+SECCIONES = [
+    ("Income_",   "Balance de resultados"),
+    ("Balance_",  "Hoja de balance"),
+    ("Cashflow_", "Flujo de efectivo"),
+]
+
+_VALORES_VACIOS = {"", "-", "—"}
+_ANIO_RE = re.compile(r"^\d{4}$")
+
+
+def parsear_tabla_finanzas(tabla_html, num_anios=NUM_ANIOS):
+    """Convierte el HTML de una tabla de la pestaña "Finanzas" en un DataFrame.
+
+    La tabla tiene una cabecera con los ejercicios (p.ej. 2022 … 2026) y una
+    fila por concepto. Devuelve un DataFrame con los conceptos como índice y
+    los ``num_anios`` ejercicios más recientes como columnas (de más reciente
+    a más antiguo). Las celdas sin dato ("-") se dejan vacías.
+    """
+    soup = BeautifulSoup(tabla_html, "html.parser")
+    tabla = soup.find("table")
+    if tabla is None:
+        return pd.DataFrame()
+
+    filas = tabla.find_all("tr")
+    if not filas:
+        return pd.DataFrame()
+
+    cabecera = [c.get_text(" ", strip=True) for c in filas[0].find_all(["th", "td"])]
+    # Posición de cada columna de año en la fila
+    columnas_anio = [(i, txt) for i, txt in enumerate(cabecera) if _ANIO_RE.match(txt)]
+    if not columnas_anio:
+        return pd.DataFrame()
+
+    columnas_anio = sorted(columnas_anio, key=lambda x: x[1], reverse=True)[:num_anios]
+
+    datos = {}
+    for fila in filas[1:]:
+        celdas = fila.find_all(["td", "th"])
+        if len(celdas) < 2:
+            continue
+        nombre = celdas[0].get_text(" ", strip=True)
+        if not nombre or nombre in datos:
+            continue
+        valores = {}
+        for i, anio in columnas_anio:
+            if i < len(celdas):
+                valor = celdas[i].get_text(strip=True)
+                if valor not in _VALORES_VACIOS:
+                    valores[anio] = valor
+        if valores:
+            datos[nombre] = valores
+
+    if not datos:
+        return pd.DataFrame()
+
+    df = pd.DataFrame.from_dict(datos, orient="index")
+    anios = [anio for _, anio in columnas_anio if anio in df.columns]
+    return df[anios]
+
+
 class GoogleFinanceScraper:
-    # Selectores CSS
-    TABLE_SELECTOR      = "table.slpEwd"
-    VALUE_CELL_SELECTOR = "td.QXDnM"
-    NAME_CELL_SELECTOR  = "td.J9Jhg"
-    TABLIST_SELECTOR    = "div.zsnTKc[role='tablist']"
+    BASE_URL = "https://www.google.com/finance/quote/{ticker}:{exchange}?hl=es&tab=financials"
+    TABLE_SELECTOR = "table.IvSrfb"
+    PERIOD_BUTTON_SELECTOR = "button[aria-label^='Periodo seleccionado']"
 
     def __init__(self):
         self.options = Options()
@@ -39,14 +103,13 @@ class GoogleFinanceScraper:
                 self.logger.warning("No se encontraron datos para %s en los exchanges disponibles.", ticker)
                 return pd.DataFrame()
 
-            url = f"https://www.google.com/finance/quote/{ticker}:{exchange}?hl=es"
-            driver.get(url)
+            self._seleccionar_periodo_anual(driver)
 
-            datos_financieros = self._extraer_estados_financieros(driver)
-            datos_balance     = self._extraer_balance_general(driver)
-            datos_cashflow    = self._extraer_flujo_caja(driver)
+            secciones = []
+            for prefijo, nombre in SECCIONES:
+                secciones.append((prefijo, self._extraer_seccion(driver, nombre)))
 
-            return self._combinar_dataframes(datos_financieros, datos_balance, datos_cashflow)
+            return self._combinar_dataframes(secciones)
 
         except Exception as e:
             self.logger.error("Error al procesar los datos de Google Finance: %s", e)
@@ -59,11 +122,10 @@ class GoogleFinanceScraper:
     # ------------------------------------------------------------------
 
     def _find_exchange(self, driver, ticker):
-        """Prueba cada exchange con Selenium hasta encontrar la tabla financiera."""
+        """Prueba cada exchange hasta encontrar la tabla de la pestaña Finanzas."""
         cookies_accepted = False
         for exchange in self.exchanges:
-            url = f"https://www.google.com/finance/quote/{ticker}:{exchange}"
-            driver.get(url)
+            driver.get(self.BASE_URL.format(ticker=ticker, exchange=exchange))
             if not cookies_accepted:
                 self._aceptar_cookies(driver)
                 cookies_accepted = True
@@ -81,156 +143,89 @@ class GoogleFinanceScraper:
     # ------------------------------------------------------------------
 
     def _aceptar_cookies(self, driver):
+        """Acepta el diálogo de consentimiento de Google si aparece (ES o EN)."""
         try:
-            boton = WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.XPATH, "//span[contains(text(),'Aceptar todo')]"))
+            boton = WebDriverWait(driver, 5).until(
+                EC.element_to_be_clickable((
+                    By.XPATH,
+                    "//button[.//text()[contains(., 'Aceptar todo') or contains(., 'Accept all')]]",
+                ))
             )
             boton.click()
         except Exception:
             pass  # El diálogo no apareció; se continúa normalmente
 
-    def _extraer_estados_financieros(self, driver):
-        anios_config = {
-            "2024": "annual2",
-            "2023": "option-1",
-            "2022": "option-2",
-            "2021": "option-3",
-        }
-        datos_por_anio = {
-            anio: self._extraer_datos_anio_financiero(driver, anio, boton_id)
-            for anio, boton_id in anios_config.items()
-        }
-        return self._crear_dataframe_desde_dict(datos_por_anio)
+    def _click_js(self, driver, elemento):
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'}); arguments[0].click();", elemento)
 
-    def _extraer_datos_anio_financiero(self, driver, anio, boton_id):
-        try:
-            WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.ID, boton_id))
-            ).click()
-            WebDriverWait(driver, 10).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, self.TABLE_SELECTOR))
+    def _seleccionar_periodo_anual(self, driver):
+        """Cambia la tabla de datos trimestrales (por defecto) a anuales."""
+        boton = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, self.PERIOD_BUTTON_SELECTOR))
+        )
+        self._click_js(driver, boton)
+        opcion = WebDriverWait(driver, 10).until(
+            lambda d: next(
+                (li for li in d.find_elements(By.CSS_SELECTOR, "li[role='menuitem']")
+                 if li.get_attribute("textContent").strip() == "Anual"),
+                False,
             )
-            tabla_html = driver.find_element(By.CSS_SELECTOR, self.TABLE_SELECTOR).get_attribute("outerHTML")
-            soup  = BeautifulSoup(tabla_html, "html.parser")
-            filas = soup.find_all("tr", class_="roXhBd")
+        )
+        self._click_js(driver, opcion)
+        # Esperar a que la cabecera muestre años (p.ej. "2025") en lugar de trimestres
+        WebDriverWait(driver, 10).until(lambda d: self._cabecera_es_anual(d))
 
-            datos      = {}
-            seen_names = set()
-            for fila in filas:
-                celdas = fila.find_all("td")
-                if len(celdas) >= 2:
-                    nombre_div = celdas[0].find("div", class_="rsPbEe")
-                    nombre = nombre_div.get_text(strip=True) if nombre_div else celdas[0].get_text(strip=True)
-                    valor  = celdas[1].get_text(strip=True)
-                    if nombre and valor != '—' and nombre not in seen_names:
-                        datos[nombre] = valor
-                        seen_names.add(nombre)
-            return datos
-        except Exception as e:
-            self.logger.warning("Error extrayendo datos financieros para %s: %s", anio, e)
-            return {}
-
-    def _extraer_balance_general(self, driver):
-        try:
-            self._navegar_a_seccion(driver, "Balance general")
-            tablists = driver.find_elements(By.CSS_SELECTOR, self.TABLIST_SELECTOR)
-            if len(tablists) < 2:
-                self.logger.warning("No se encontró el tablist de balance general.")
-                return pd.DataFrame()
-            datos = self._extraer_datos_por_anios(driver, tablists[1], 7, 16)
-            return self._crear_dataframe_desde_dict(datos)
-        except Exception as e:
-            self.logger.error("Error extrayendo datos de balance general: %s", e)
-            return pd.DataFrame()
-
-    def _extraer_flujo_caja(self, driver):
-        try:
-            self._navegar_a_seccion(driver, "Flujo de caja")
-            tablists = driver.find_elements(By.CSS_SELECTOR, self.TABLIST_SELECTOR)
-            if len(tablists) < 3:
-                self.logger.warning("No se encontró el tablist de flujo de caja.")
-                return pd.DataFrame()
-            datos = self._extraer_datos_por_anios(driver, tablists[2], 15, 21)
-            return self._crear_dataframe_desde_dict(datos)
-        except Exception as e:
-            self.logger.error("Error extrayendo datos de flujo de caja: %s", e)
-            return pd.DataFrame()
-
-    def _navegar_a_seccion(self, driver, nombre_seccion):
-        WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable(
-                (By.XPATH, f"//span[contains(text(), '{nombre_seccion}')]/parent::div[@role='button']")
-            )
-        ).click()
-        WebDriverWait(driver, 10).until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, self.TABLE_SELECTOR))
+    def _tabla_js(self, driver, propiedad):
+        """Lee una propiedad de la tabla actual con JS (evita referencias obsoletas,
+        ya que Google Finance vuelve a renderizar la tabla al cambiar de pestaña)."""
+        return driver.execute_script(
+            "const t = document.querySelector(arguments[0]);"
+            "if (!t) return null;"
+            "if (arguments[1] === 'cabecera') return [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());"
+            "return t.getAttribute(arguments[1]) || (arguments[1] === 'outerHTML' ? t.outerHTML : null);",
+            self.TABLE_SELECTOR, propiedad,
         )
 
-    def _extraer_datos_por_anios(self, driver, tablist, inicio_slice, fin_slice):
-        datos_por_anio = {}
-        for anio in ["2024", "2023", "2022", "2021"]:
+    def _cabecera_es_anual(self, driver):
+        cabeceras = self._tabla_js(driver, "cabecera") or []
+        return any(_ANIO_RE.match(c) for c in cabeceras)
+
+    def _extraer_seccion(self, driver, nombre_seccion, intentos=2):
+        """Pulsa la pestaña indicada y devuelve su tabla como DataFrame."""
+        for intento in range(1, intentos + 1):
             try:
-                self._seleccionar_anio(driver, tablist, anio)
-                datos_por_anio[anio] = self._extraer_datos_tabla(driver, inicio_slice, fin_slice)
+                etiqueta_actual = self._tabla_js(driver, "aria-label")
+                boton = driver.find_element(By.XPATH, f"//button[normalize-space(.)='{nombre_seccion}']")
+                self._click_js(driver, boton)
+                if etiqueta_actual != nombre_seccion:
+                    # La tabla se sustituye: esperar a que cambie su aria-label
+                    WebDriverWait(driver, 10).until(
+                        lambda d: self._tabla_js(d, "aria-label") not in (None, etiqueta_actual)
+                    )
+                WebDriverWait(driver, 10).until(lambda d: self._cabecera_es_anual(d))
+                return parsear_tabla_finanzas(self._tabla_js(driver, "outerHTML"))
             except Exception as e:
-                self.logger.warning("Error extrayendo datos para %s: %s", anio, e)
-                datos_por_anio[anio] = {}
-        return datos_por_anio
-
-    def _seleccionar_anio(self, driver, tablist, anio):
-        for boton in tablist.find_elements(By.CSS_SELECTOR, "button[role='tab']"):
-            span = boton.find_element(By.CSS_SELECTOR, "span.VfPpkd-vQzf8d")
-            if span.text.strip() == anio:
-                boton.click()
-                break
-        WebDriverWait(driver, 5).until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, self.VALUE_CELL_SELECTOR))
-        )
-
-    def _extraer_datos_tabla(self, driver, inicio_slice, fin_slice):
-        valores = driver.find_elements(By.CSS_SELECTOR, self.VALUE_CELL_SELECTOR)[inicio_slice:fin_slice]
-        nombres = driver.find_elements(By.CSS_SELECTOR, self.NAME_CELL_SELECTOR)[inicio_slice:fin_slice]
-
-        datos      = {}
-        seen_names = set()
-        for nombre_el, valor_el in zip(nombres, valores):
-            nombre = nombre_el.text.strip()
-            valor  = valor_el.text.strip()
-            if nombre and valor and valor != '—' and nombre not in seen_names:
-                datos[nombre] = valor
-                seen_names.add(nombre)
-        return datos
-
-    def _crear_dataframe_desde_dict(self, datos_por_anio):
-        if not datos_por_anio:
-            return pd.DataFrame()
-
-        todos_nombres = set()
-        for d in datos_por_anio.values():
-            todos_nombres.update(d.keys())
-        if not todos_nombres:
-            return pd.DataFrame()
-
-        df = pd.DataFrame(index=sorted(todos_nombres))
-        for anio, datos in datos_por_anio.items():
-            for nombre, valor in datos.items():
-                df.at[nombre, anio] = valor
-
-        df = df[~df.index.duplicated(keep='first')]
-        df = df.dropna(how='all')
-        return df
+                self.logger.warning("Intento %d: error extrayendo la sección '%s' de Google Finance: %s",
+                                    intento, nombre_seccion, str(e).splitlines()[0] if str(e) else e)
+        return pd.DataFrame()
 
     # ------------------------------------------------------------------
     # Combinación de secciones
     # ------------------------------------------------------------------
 
-    def _combinar_dataframes(self, income, balance, cashflow):
-        dataframes    = []
-        seen_names    = set()
+    def _combinar_dataframes(self, secciones):
+        """Concatena las secciones añadiendo el prefijo de origen a cada fila.
 
-        def _add_section(df, prefix):
+        Si un concepto aparece en varias secciones (p.ej. "Ingresos netos" en la
+        cuenta de resultados y en el flujo de caja) solo se conserva la primera
+        aparición, igual que hacía la versión original.
+        """
+        dataframes = []
+        seen_names = set()
+
+        for prefix, df in secciones:
             if df.empty:
-                return
+                continue
             df = df[~df.index.duplicated(keep='first')]
             unique = df[~df.index.isin(seen_names)]
             if not unique.empty:
@@ -239,14 +234,12 @@ class GoogleFinanceScraper:
                 dataframes.append(prefixed)
                 seen_names.update(unique.index)
 
-        _add_section(income,   'Income_')
-        _add_section(balance,  'Balance_')
-        _add_section(cashflow, 'Cashflow_')
-
         if not dataframes:
             return pd.DataFrame()
 
         combined = pd.concat(dataframes, sort=False)
+        anios = sorted([c for c in combined.columns if _ANIO_RE.match(str(c))], reverse=True)
+        combined = combined[anios]
         combined = combined[~combined.index.duplicated(keep='first')]
         combined = combined.dropna(how='all')
         return combined
