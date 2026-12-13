@@ -14,14 +14,15 @@ for _mod in [
     'selenium.webdriver.common.by', 'selenium.webdriver.support',
     'selenium.webdriver.support.ui', 'selenium.webdriver.support.expected_conditions',
     'selenium.webdriver.firefox', 'selenium.webdriver.firefox.options',
-    'bs4', 'yfinance',
+    'yfinance',
     'PyQt5', 'PyQt5.QtCore', 'PyQt5.QtWidgets', 'PyQt5.QtGui',
     'matplotlib', 'matplotlib.backends', 'matplotlib.backends.backend_qt5agg',
     'matplotlib.figure',
 ]:
     sys.modules.setdefault(_mod, MagicMock())
 
-from scrapers.macrotrends_scraper import MacrotrendsScraper, _YEAR_COLUMNS   # noqa: E402
+from scrapers.macrotrends_scraper import MacrotrendsScraper, es_pagina_cloudflare  # noqa: E402
+from scrapers.google_finance_scraper import parsear_tabla_finanzas, GoogleFinanceScraper  # noqa: E402
 from scrapers.yahoo_finance_scraper import YahooFinanceScraper                # noqa: E402
 from model.data_manager import (                                               # noqa: E402
     filtrar_datos_google, filtrar_datos_yahoo_importados,
@@ -60,28 +61,33 @@ class TestConfig:
 # ===========================================================================
 
 class TestMacrotrendsNormalizar:
-    def _make_df(self, cols):
-        """Crea un DataFrame de prueba con las columnas dadas."""
-        return pd.DataFrame([['Revenue', '1000', '900', '800', '700', 'extra1', 'extra2']],
-                            columns=cols)
-
-    def test_columnas_renombradas(self):
-        cols = ['Datos', 'Unused', '2024', '2023', '2022', '2021', 'Old1', 'Old2']
-        df = pd.DataFrame([['Revenue', '', '1000', '900', '800', '700', 'x', 'y']], columns=cols)
+    def test_fechas_convertidas_a_anios(self):
+        # Cabecera real de Macrotrends: concepto, columna vacía y fechas de cierre
+        cols = ['Annual Data', '', '2026-09-30', '2025-09-30', '2024-09-30', '2023-09-30', '2022-09-30']
+        df = pd.DataFrame([['Revenue', '', '5', '4', '3', '2', '1']], columns=cols)
         result = MacrotrendsScraper._normalizar_columnas(df)
-        assert list(result.columns) == _YEAR_COLUMNS
+        assert list(result.columns) == ['Datos', '2026', '2025', '2024', '2023']
+        assert result.iloc[0]['2026'] == '5'
 
-    def test_columnas_faltantes_rellenadas_con_na(self):
-        # Solo dos columnas: Datos y 2024
-        df = pd.DataFrame([['Revenue', '1000']], columns=['Datos', '2024'])
+    def test_menos_de_cuatro_anios(self):
+        df = pd.DataFrame([['Revenue', '1000']], columns=['Annual Data', '2025-12-31'])
         result = MacrotrendsScraper._normalizar_columnas(df)
-        for col in _YEAR_COLUMNS:
-            assert col in result.columns
-        assert result.iloc[0]['2023'] == 'N/A'
-        assert result.iloc[0]['2022'] == 'N/A'
+        assert list(result.columns) == ['Datos', '2025']
 
-    def test_year_columns_constante(self):
-        assert _YEAR_COLUMNS == ['Datos', '2024', '2023', '2022', '2021']
+    def test_df_vacio(self):
+        assert list(MacrotrendsScraper._normalizar_columnas(pd.DataFrame()).columns) == ['Datos']
+
+
+class TestCloudflare:
+    def test_detecta_pagina_de_verificacion(self):
+        assert es_pagina_cloudflare("Just a moment...", "https://www.macrotrends.net/x", "")
+        assert es_pagina_cloudflare("Un momento…", "https://www.macrotrends.net/x", "")
+        assert es_pagina_cloudflare("", "https://x/?__cf_chl_rt_tk=abc", "")
+
+    def test_pagina_normal(self):
+        assert not es_pagina_cloudflare("Apple Revenue 2010-2026 | AAPL",
+                                        "https://www.macrotrends.net/stocks/charts/AAPL/apple/revenue",
+                                        "Apple annual revenue")
 
 
 # ===========================================================================
@@ -92,11 +98,11 @@ class TestYahooFormatData:
     def _make_raw(self):
         """Simula el DataFrame crudo que devuelve yfinance."""
         cols = [
-            datetime(2024, 12, 31),
-            datetime(2023, 12, 31),
-            datetime(2022, 12, 31),
-            datetime(2021, 12, 31),
-            datetime(2020, 12, 31),  # 5.ª columna — debe descartarse
+            datetime(2026, 9, 30),
+            datetime(2025, 9, 30),
+            datetime(2024, 9, 30),
+            datetime(2023, 9, 30),
+            datetime(2022, 9, 30),  # 5.ª columna — debe descartarse
         ]
         data = {c: [100, 200, 300] for c in cols}
         df = pd.DataFrame(data, index=['Total Revenue', 'Net Income', 'EBITDA'])
@@ -116,7 +122,7 @@ class TestYahooFormatData:
         scraper = YahooFinanceScraper()
         result = scraper._format_data(self._make_raw())
         year_cols = [c for c in result.columns if c != 'Datos']
-        assert year_cols == ['2024', '2023', '2022', '2021']
+        assert year_cols == ['2026', '2025', '2024', '2023']
 
 
 # ===========================================================================
@@ -167,9 +173,9 @@ class TestFiltrarGoogle:
     def _make_google_live_df(self):
         """Simula el DataFrame en vivo de GoogleFinanceScraper (índice = nombres)."""
         index = [
-            'Ingresos', 'Gastos operativos', 'Ingresos netos',
-            'Efectivo y a corto plazo', 'Activos totales',
-            'Efectivo de operaciones', 'Flujo de caja libre', 'Otro dato',
+            'Income_Ingresos', 'Income_Gastos operativos', 'Income_Ingresos netos',
+            'Balance_Efectivo e inversiones a corto plazo', 'Balance_Activos totales',
+            'Cashflow_Flujo de efectivo de operaciones', 'Cashflow_Flujo de efectivo libre', 'Otro dato',
         ]
         return pd.DataFrame(
             {'2024': [1]*len(index), '2023': [2]*len(index),
@@ -191,7 +197,9 @@ class TestFiltrarGoogle:
     def test_cashflow_contiene_flujo(self):
         result = filtrar_datos_google(self._make_google_live_df(), 'cashflow')
         assert not result.empty
-        assert 'Flujo de caja libre' in result['Datos'].values
+        assert 'Flujo de efectivo libre' in result['Datos'].values
+        # 'Ingresos netos' viene de la cuenta de resultados (prefijo Income_)
+        assert 'Ingresos netos' in result['Datos'].values
 
     def test_df_vacio_devuelve_vacio(self):
         result = filtrar_datos_google(pd.DataFrame(), 'balance')
@@ -231,3 +239,78 @@ class TestFiltrarMacrotrends:
     def test_df_vacio_devuelve_vacio(self):
         result = filtrar_datos_macrotrends(pd.DataFrame(), 'balance')
         assert result.empty
+
+
+# ===========================================================================
+# GoogleFinanceScraper: parseo de la pestaña "Finanzas"
+# ===========================================================================
+
+_TABLA_GOOGLE = """
+<table class="IvSrfb" aria-label="Balance de resultados">
+ <thead><tr><th>Todos los valores en USD</th><th>2022</th><th>2023</th><th>2024</th><th>2025</th><th>2026</th></tr></thead>
+ <tbody>
+  <tr><td>Ingresos</td><td>394,33&nbsp;mil&nbsp;M</td><td>383,29&nbsp;mil&nbsp;M</td><td>391,04&nbsp;mil&nbsp;M</td><td>416,16&nbsp;mil&nbsp;M</td><td>478,83&nbsp;mil&nbsp;M</td></tr>
+  <tr><td>Gastos por intereses</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+  <tr><td>Tipo impositivo efectivo</td><td>16,20 %</td><td>14,72 %</td><td>24,09 %</td><td>-</td><td>16,99 %</td></tr>
+ </tbody>
+</table>
+"""
+
+
+class TestParsearTablaGoogle:
+    def test_cuatro_anios_mas_recientes_en_orden_descendente(self):
+        df = parsear_tabla_finanzas(_TABLA_GOOGLE)
+        assert list(df.columns) == ['2026', '2025', '2024', '2023']
+
+    def test_valores(self):
+        df = parsear_tabla_finanzas(_TABLA_GOOGLE)
+        assert df.loc['Ingresos', '2026'] == '478,83\xa0mil\xa0M'
+        assert pd.isna(df.loc['Tipo impositivo efectivo', '2025'])
+
+    def test_filas_sin_datos_se_descartan(self):
+        df = parsear_tabla_finanzas(_TABLA_GOOGLE)
+        assert 'Gastos por intereses' not in df.index
+
+    def test_html_sin_tabla(self):
+        assert parsear_tabla_finanzas("<div>nada</div>").empty
+
+    def test_combinar_prefija_y_evita_duplicados(self):
+        income = pd.DataFrame({'2025': ['1', '2']}, index=['Ingresos', 'Ingresos netos'])
+        cashflow = pd.DataFrame({'2025': ['2', '3']}, index=['Ingresos netos', 'Flujo de efectivo libre'])
+        df = GoogleFinanceScraper()._combinar_dataframes(
+            [('Income_', income), ('Balance_', pd.DataFrame()), ('Cashflow_', cashflow)])
+        assert list(df.index) == ['Income_Ingresos', 'Income_Ingresos netos', 'Cashflow_Flujo de efectivo libre']
+
+
+# ===========================================================================
+# Base de datos de equivalencias
+# ===========================================================================
+
+class TestBaseDatos:
+    def test_equivalencias_por_defecto_sin_red(self, tmp_path, monkeypatch):
+        import sqlite3
+        import model.database as database
+        db = tmp_path / 'equivalencias.sqlite'
+        monkeypatch.setattr(database, 'DB_PATH', db)
+        monkeypatch.setattr(database, 'DB_DIR', tmp_path)
+        database.initialize_database()
+        with sqlite3.connect(db) as conn:
+            filas = conn.execute(
+                'SELECT e.tipo_dato, g.dato_inicial, y.dato_inicial, m.dato_inicial FROM equivalencias e '
+                'JOIN google_finance g ON g.id = e.google_finance_id '
+                'JOIN yahoo_finance y ON y.id = e.yahoo_finance_id '
+                'JOIN macrotrends m ON m.id = e.macrotrends_id').fetchall()
+        esperadas = [(t, g, y, m) for t, g, y, m in database.EQUIVALENCIAS_POR_DEFECTO]
+        assert filas == esperadas
+
+    def test_bd_antigua_se_regenera(self, tmp_path, monkeypatch):
+        import sqlite3
+        import model.database as database
+        db = tmp_path / 'equivalencias.sqlite'
+        sqlite3.connect(db).close()  # BD vacía, user_version = 0
+        monkeypatch.setattr(database, 'DB_PATH', db)
+        monkeypatch.setattr(database, 'DB_DIR', tmp_path)
+        database.initialize_database()
+        assert (tmp_path / 'equivalencias.sqlite.bak').exists()
+        with sqlite3.connect(db) as conn:
+            assert conn.execute('PRAGMA user_version').fetchone()[0] == database.DB_VERSION
