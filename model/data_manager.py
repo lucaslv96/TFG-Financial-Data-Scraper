@@ -82,7 +82,7 @@ _YAHOO_CASHFLOW_ITEMS = [
     'Change In Payables And Accrued Expense', 'Purchase Of PPE',
 ]
 
-_YAHOO_ITEMS = {
+YAHOO_ITEMS = {
     'balance':  _YAHOO_BALANCE_ITEMS,
     'income':   _YAHOO_INCOME_ITEMS,
     'cashflow': _YAHOO_CASHFLOW_ITEMS,
@@ -99,9 +99,9 @@ _YAHOO_FALLBACK_KEYWORDS = {
 
 # Añade la clase PandasModel directamente en este archivo
 class PandasModel(QAbstractTableModel):
-    def __init__(self, df=pd.DataFrame(), parent=None):
+    def __init__(self, df=None, parent=None):
         QAbstractTableModel.__init__(self, parent)
-        self._df = df
+        self._df = df if df is not None else pd.DataFrame()
 
     def rowCount(self, parent=None):
         return len(self._df.index)
@@ -125,168 +125,121 @@ class PandasModel(QAbstractTableModel):
         self._df = df.copy()
         self.endResetModel()
 
+# ---------------------------------------------------------------------------
+# Campos de Google Finance por tipo de estado financiero
+# (nombres de la pestaña "Finanzas" de Google Finance en español)
+# ---------------------------------------------------------------------------
+GOOGLE_ITEMS = {
+    'income': [
+        'Ingresos', 'Gastos operativos', 'Ingresos netos', 'Margen de beneficios neto',
+        'Beneficio por acción', 'EBITDA', 'Tipo impositivo efectivo',
+    ],
+    'balance': [
+        'Efectivo e inversiones a corto plazo', 'Activos totales', 'Pasivos totales',
+        'Patrimonio total', 'Acciones en circulación', 'Precio/valor contable',
+        'Retorno sobre los activos', 'Retorno sobre el capital',
+    ],
+    'cashflow': [
+        'Ingresos netos', 'Flujo de efectivo de operaciones', 'Flujo de efectivo de inversión',
+        'Flujo de efectivo de financiación', 'Variación neta de efectivo', 'Flujo de efectivo libre',
+    ],
+}
+
+_PREFIJOS_GOOGLE = r'^(Income_|Balance_|Cashflow_)'
+
+
+def columnas_vacias():
+    """DataFrame vacío con la columna de conceptos ('Datos')."""
+    return pd.DataFrame(columns=['Datos'])
+
+
 def filtrar_datos_google(df, data_type):
-    # El nuevo GoogleFinanceScraper devuelve un DataFrame con los nombres de datos en el índice
-    # en lugar de en una columna 'Datos'
-    if df.empty:
+    """Devuelve las filas de Google Finance del tipo indicado con una columna 'Datos'.
+
+    Acepta tanto el DataFrame del scraper (conceptos en el índice, con prefijo
+    Income_/Balance_/Cashflow_) como el importado de Excel/SQLite (columna 'Datos').
+    """
+    if df.empty or data_type not in GOOGLE_ITEMS:
         return pd.DataFrame()
-    
-    if data_type == 'income':
-        items_filtro = [
-            'Ingresos', 'Gastos operativos', 'Ingresos netos', 'Margen de beneficio neto',
-            'Beneficios por acción', 'EBITDA', 'Tipo impositivo efectivo'
-        ]
-    elif data_type == 'balance':
-        items_filtro = [
-            'Efectivo y a corto plazo', 'Activos totales', 'Responsabilidades totales',
-            'Patrimonio total', 'Acciones en circulación', 'Precio-valor contable',
-            'Rentabilidad económica', 'Retorno sobre capital'
-        ]
-    elif data_type == 'cashflow':
-        items_filtro = [
-            'Ingresos netos', 'Efectivo de operaciones', 'Efectivo de inversión',
-            'Efectivo de financiación', 'Variación neta del flujo de caja', 'Flujo de caja libre'
-        ]
-    else:
-        return pd.DataFrame()
-    
-    # Verificar si el DataFrame tiene columna 'Datos' (datos importados)
+    items_filtro = GOOGLE_ITEMS[data_type]
+
     if 'Datos' in df.columns:
-        # Filtrar datos importados que ya tienen la estructura correcta
-        # Limpiar los prefijos de los nombres en la columna 'Datos' si existen
+        # Datos importados: limpiar prefijos y filtrar por concepto
         df_clean = df.copy()
-        df_clean['Datos'] = df_clean['Datos'].str.replace(r'^(Income_|Balance_|Cashflow_)', '', regex=True)
-        
-        # Filtrar por los items específicos del tipo de dato
-        indices_existentes = df_clean[df_clean['Datos'].isin(items_filtro)]
-        
-        # Si no encontramos datos específicos, intentar buscar cualquier dato que contenga las palabras clave
-        if indices_existentes.empty:
-            # Buscar coincidencias parciales (sin distinguir mayúsculas/minúsculas)
-            for item in items_filtro:
-                partial_matches = df_clean[df_clean['Datos'].str.contains(item, case=False, na=False)]
-                if not partial_matches.empty:
-                    indices_existentes = pd.concat([indices_existentes, partial_matches])
-            
-            # Eliminar duplicados
-            if not indices_existentes.empty:
-                indices_existentes = indices_existentes.drop_duplicates()
-        
-        # Si aún no hay coincidencias, mostrar datos filtrados por prefijo del tipo
-        if indices_existentes.empty:
-            prefix_map = {
-                'balance': 'Balance_',
-                'cashflow': 'Cashflow_', 
-                'income': 'Income_'
-            }
-            
-            if data_type in prefix_map:
-                prefix = prefix_map[data_type]
-                prefix_matches = df[df['Datos'].str.startswith(prefix, na=False)]
-                if not prefix_matches.empty:
-                    # Limpiar los prefijos para mostrar
-                    indices_existentes = prefix_matches.copy()
-                    indices_existentes['Datos'] = indices_existentes['Datos'].str.replace(f'^{prefix}', '', regex=True)
-                else:
-                    # Para depuración, devolver algunos datos si existen
-                    if not df_clean.empty:
-                        indices_existentes = df_clean.head(5)  # Mostrar los primeros 5 para depuración
-        
-        return indices_existentes
-    else:
-        # Filtrar datos en vivo por índice (con o sin prefijos)
-        indices_existentes = []
-        
-        # Buscar tanto con prefijos como sin prefijos
-        for item in items_filtro:
-            # Buscar el item exacto
-            if item in df.index:
-                indices_existentes.append(item)
-            # Buscar con prefijos (Income_, Balance_, Cashflow_)
-            for prefix in ['Income_', 'Balance_', 'Cashflow_']:
-                prefixed_item = prefix + item
-                if prefixed_item in df.index:
-                    indices_existentes.append(prefixed_item)
-        
-        if indices_existentes:
-            filtered_df = df.loc[indices_existentes].copy()
-            # Convertir el índice en una columna 'Datos' para mantener compatibilidad
-            filtered_df.reset_index(inplace=True)
-            # Limpiar los prefijos de los nombres para mostrar solo el nombre limpio
-            filtered_df['index'] = filtered_df['index'].str.replace(r'^(Income_|Balance_|Cashflow_)', '', regex=True)
-            filtered_df.rename(columns={'index': 'Datos'}, inplace=True)
-            return filtered_df
-        else:
-            # Si no hay coincidencias, devolver DataFrame vacío con estructura correcta
-            return pd.DataFrame(columns=['Datos', '2024', '2023', '2022', '2021'])
+        df_clean['Datos'] = df_clean['Datos'].astype(str).str.replace(_PREFIJOS_GOOGLE, '', regex=True)
+        filtrado = df_clean[df_clean['Datos'].isin(items_filtro)]
+        return filtrado.drop_duplicates(subset='Datos', keep='first')
+
+    # Datos en vivo: conceptos en el índice (con o sin prefijo)
+    indices_existentes = []
+    for item in items_filtro:
+        for candidato in [item] + [p + item for p in ('Income_', 'Balance_', 'Cashflow_')]:
+            if candidato in df.index and candidato not in indices_existentes:
+                indices_existentes.append(candidato)
+                break
+
+    if not indices_existentes:
+        return columnas_vacias()
+
+    filtered_df = df.loc[indices_existentes].copy()
+    filtered_df = filtered_df.reset_index().rename(columns={'index': 'Datos'})
+    filtered_df['Datos'] = filtered_df['Datos'].str.replace(_PREFIJOS_GOOGLE, '', regex=True)
+    return filtered_df
 
 def filtrar_datos_yahoo(ticker, tipo_dato):
-    """
-    Filtra los datos de Yahoo Finance según el tipo de dato solicitado.
-    """
-    if tipo_dato not in _YAHOO_ITEMS:
+    """Descarga de Yahoo Finance el estado indicado y lo filtra por tipo."""
+    if tipo_dato not in YAHOO_ITEMS:
         return pd.DataFrame()
+    data = YahooFinanceScraper().get_financial_data(ticker, tipo_dato)
+    return filtrar_datos_yahoo_importados(data, tipo_dato)
 
-    scraper = YahooFinanceScraper()
-    data = scraper.get_financial_data(ticker, tipo_dato)
-
-    if data.empty or 'Datos' not in data.columns:
-        return pd.DataFrame(columns=["Datos", "2024", "2023", "2022", "2021"])
-
-    return data.loc[data['Datos'].astype(str).isin(_YAHOO_ITEMS[tipo_dato])]
 
 def filtrar_datos_yahoo_importados(yahoo_df, tipo_dato):
     """
-    Filtra los datos de Yahoo Finance importados según el tipo de dato solicitado.
-    Esta función no hace llamadas a la API, solo filtra los datos ya importados.
+    Filtra datos de Yahoo Finance ya descargados o importados según el tipo de dato.
+    No hace llamadas a la API.
     """
-    if yahoo_df.empty or 'Datos' not in yahoo_df.columns:
-        return pd.DataFrame(columns=["Datos", "2024", "2023", "2022", "2021"])
+    if yahoo_df is None or yahoo_df.empty or 'Datos' not in yahoo_df.columns:
+        return columnas_vacias()
 
-    if tipo_dato not in _YAHOO_ITEMS:
-        return pd.DataFrame(columns=["Datos", "2024", "2023", "2022", "2021"])
+    if tipo_dato not in YAHOO_ITEMS:
+        return columnas_vacias()
 
-    filtered_df = yahoo_df.loc[yahoo_df['Datos'].astype(str).isin(_YAHOO_ITEMS[tipo_dato])]
+    filtered_df = yahoo_df.loc[yahoo_df['Datos'].astype(str).isin(YAHOO_ITEMS[tipo_dato])]
 
     if filtered_df.empty and tipo_dato in _YAHOO_FALLBACK_KEYWORDS:
         keywords = _YAHOO_FALLBACK_KEYWORDS[tipo_dato]
-        mask = yahoo_df['Datos'].str.contains('|'.join(keywords), case=False, na=False)
+        mask = yahoo_df['Datos'].astype(str).str.contains('|'.join(keywords), case=False, na=False)
         filtered_df = yahoo_df[mask]
 
-    return filtered_df
+    return filtered_df.drop_duplicates(subset='Datos', keep='first')
 
-def filtrar_datos_macrotrends(df, data_type):
-    if df.empty or 'Datos' not in df.columns:
-        return pd.DataFrame()
-    # Listas con los nombres de los datos para cada tipo
-    income_list = ['Revenue', 'Cost Of Goods Sold', 'Gross Profit', 'Research And Development Expenses', 'SG&A Expenses', 
+# ---------------------------------------------------------------------------
+# Campos de Macrotrends por tipo de estado financiero
+# ---------------------------------------------------------------------------
+MACROTRENDS_ITEMS = {
+    'income': ['Revenue', 'Cost Of Goods Sold', 'Gross Profit', 'Research And Development Expenses', 'SG&A Expenses', 
                    'Other Operating Income Or Expenses', 'Operating Expenses', 'Operating Income', 'Total Non-Operating Income/Expense',
                    'Pre-Tax Income', 'Income Taxes', 'Income After Taxes', 'Other Income', 'Income From Continuous Operations',
                    'Income From Discontinued Operations', 'Net Income', 'EBITDA', 'EBIT', 'Basic Shares Outstanding', 'Shares Outstanding',
-                   'Basic EPS', 'EPS - Earnings Per Share']
-
-    balance_list = ['Cash On Hand', 'Receivables', 'Inventory', 'Pre-Paid Expenses', 'Other Current Assets', 'Total Current Assets', 
+                   'Basic EPS', 'EPS - Earnings Per Share'],
+    'balance': ['Cash On Hand', 'Receivables', 'Inventory', 'Pre-Paid Expenses', 'Other Current Assets', 'Total Current Assets', 
                     'Property, Plant, And Equipment', 'Long-Term Investments', 'Goodwill And Intangible Assets', 'Other Long-Term Assets', 
                     'Total Long-Term Assets', 'Total Assets', 'Total Current Liabilities', 'Long Term Debt', 'Other Non-Current Liabilities', 
                     'Total Long Term Liabilities', 'Total Liabilities', 'Common Stock Net', 'Retained Earnings (Accumulated Deficit)', 
-                    'Comprehensive Income', 'Other Share Holders Equity', 'Share Holder Equity', 'Total Liabilities And Share Holders Equity']
-
-    cashflow_list = ['Net Income/Loss', 'Total Depreciation And Amortization - Cash Flow', 'Other Non-Cash Items', 'Total Non-Cash Items', 
+                    'Comprehensive Income', 'Other Share Holders Equity', 'Share Holder Equity', 'Total Liabilities And Share Holders Equity'],
+    'cashflow': ['Net Income/Loss', 'Total Depreciation And Amortization - Cash Flow', 'Other Non-Cash Items', 'Total Non-Cash Items', 
                      'Change In Accounts Receivable', 'Change In Inventories', 'Change In Accounts Payable', 'Change In Assets/Liabilities', 
                      'Total Change In Assets/Liabilities', 'Cash Flow From Operating Activities', 'Net Change In Property, Plant, And Equipment',
                      'Net Change In Intangible Assets', 'Net Acquisitions/Divestitures', 'Net Change In Short-term Investments', 'Net Change In Long-Term Investments',
                      'Net Change In Investments - Total', 'Investing Activities - Other', 'Cash Flow From Investing Activities', 'Net Long-Term Debt', 
                      'Net Current Debt', 'Debt Issuance/Retirement Net - Total', 'Net Common Equity Issued/Repurchased', 'Net Total Equity Issued/Repurchased',
                      'Total Common And Preferred Stock Dividends Paid', 'Financial Activities - Other', 'Cash Flow From Financial Activities', 
-                     'Net Cash Flow', 'Stock-Based Compensation', 'Common Stock Dividends Paid']
+                     'Net Cash Flow', 'Stock-Based Compensation', 'Common Stock Dividends Paid'],
+}
 
-    # Filtrar el DataFrame según el tipo
-    if data_type == 'income':
-        filtered_df = df.loc[df['Datos'].astype(str).isin(income_list)]
-    elif data_type == 'balance':
-        filtered_df = df.loc[df['Datos'].astype(str).isin(balance_list)]
-    elif data_type == 'cashflow':
-        filtered_df = df.loc[df['Datos'].astype(str).isin(cashflow_list)]
-    else:
-        filtered_df = pd.DataFrame()  
-    return filtered_df
+
+def filtrar_datos_macrotrends(df, data_type):
+    if df.empty or 'Datos' not in df.columns or data_type not in MACROTRENDS_ITEMS:
+        return pd.DataFrame()
+    return df.loc[df['Datos'].astype(str).isin(MACROTRENDS_ITEMS[data_type])]

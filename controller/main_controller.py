@@ -2,7 +2,7 @@ from PyQt5 import QtWidgets, QtCore
 from PyQt5.QtCore import QThread, pyqtSignal
 import pandas as pd
 import os
-from model.data_manager import filtrar_datos_google, filtrar_datos_yahoo, filtrar_datos_macrotrends, PandasModel, filtrar_datos_yahoo_importados
+from model.data_manager import filtrar_datos_google, filtrar_datos_macrotrends, PandasModel, filtrar_datos_yahoo_importados
 from model.data_import_export import export_to_excel, import_from_excel, export_to_sqlite, import_from_sqlite
 from scrapers.macrotrends_scraper import MacrotrendsScraper
 from scrapers.yahoo_finance_scraper import YahooFinanceScraper
@@ -25,15 +25,23 @@ class Worker(QThread):
 
 
 class YahooWorker(QThread):
+    """Descarga de una vez balance, cuenta de resultados y flujo de caja de Yahoo
+    Finance (el filtrado por tipo se hace después en local, sin más llamadas a la
+    API) y el nombre de la empresa, para no bloquear la interfaz."""
     result = pyqtSignal(pd.DataFrame)
 
-    def __init__(self, ticker, data_type):
+    def __init__(self, ticker):
         super().__init__()
         self.ticker = ticker
-        self.data_type = data_type
 
     def run(self):
-        df = filtrar_datos_yahoo(self.ticker, self.data_type)
+        scraper = YahooFinanceScraper()
+        try:
+            df = scraper.get_combined_financial_data(self.ticker)
+        except Exception:
+            df = pd.DataFrame(columns=['Datos'])
+        if not df.empty:
+            df.attrs['company_name'] = scraper.get_company_name(self.ticker)
         self.result.emit(df)
 
 
@@ -87,6 +95,10 @@ def _mostrar_interfaz_alt(self, source, df, text, search_func, table_view):
     button_attr = f'{source}_alt_button'
 
     if df.empty:
+        # Si la fuente indicó el motivo (p.ej. bloqueo de Cloudflare), mostrarlo
+        aviso = df.attrs.get('aviso')
+        if aviso:
+            text = f"{aviso} Puede intentarlo con otro ticker:"
         if not hasattr(self, label_attr):
             label  = QtWidgets.QLabel(text, self.tab)
             label.setStyleSheet("color: #FF0000; font-weight: bold;")
@@ -109,6 +121,7 @@ def _mostrar_interfaz_alt(self, source, df, text, search_func, table_view):
             setattr(self, button_attr,            button)
             setattr(self, f'{source}_alt_layout', layout)
         else:
+            getattr(self, label_attr).setText(text)
             getattr(self, label_attr).setVisible(True)
             getattr(self, edit_attr).setVisible(True)
             getattr(self, button_attr).setVisible(True)
@@ -135,14 +148,14 @@ def _actualizar_etiquetas(self, company_name):
     self.label_equivalentes.setText(_translate("MainWindow", eq_text))
 
 
-def _construir_data_frames(self, ticker=None, importados=False):
-    """Construye self.data_frames filtrando cada fuente por tipo (balance/cashflow/income)."""
+def _construir_data_frames(self):
+    """Construye self.data_frames filtrando cada fuente por tipo (balance/cashflow/income).
+
+    Trabaja solo con los datos ya descargados o importados: no hace llamadas de red.
+    """
     self.data_frames = {}
     for dt in ('balance', 'cashflow', 'income'):
-        if importados:
-            yahoo_df = filtrar_datos_yahoo_importados(self.df_yahoo, dt) if not self.df_yahoo.empty else pd.DataFrame()
-        else:
-            yahoo_df = filtrar_datos_yahoo(ticker, dt) if (not self.df_yahoo.empty and ticker) else pd.DataFrame()
+        yahoo_df = filtrar_datos_yahoo_importados(self.df_yahoo, dt) if not self.df_yahoo.empty else pd.DataFrame()
 
         self.data_frames[dt] = {
             'google':      filtrar_datos_google(self.df, dt)                  if not self.df.empty else pd.DataFrame(),
@@ -153,10 +166,9 @@ def _construir_data_frames(self, ticker=None, importados=False):
 
 def _get_company_name(ticker):
     """Obtiene el nombre de la empresa desde Yahoo Finance; devuelve None si no está disponible.
-    NOTA: Se ejecuta en el hilo principal — puede causar un breve freeze si la red es lenta."""
+    NOTA: Se ejecuta en el hilo principal (solo al importar un archivo)."""
     try:
-        name = YahooFinanceScraper().get_company_name(ticker)
-        return name if name and name != "Nombre de la empresa no disponible" else None
+        return YahooFinanceScraper().get_company_name(ticker) or None
     except Exception:
         return None
 
@@ -234,7 +246,7 @@ def buscar_datos(self):
         self.perdidasGananciasButton.setVisible(False)
 
         self.google_worker = Worker(ticker)
-        self.yahoo_worker = YahooWorker(ticker, 'balance')
+        self.yahoo_worker = YahooWorker(ticker)
         self.macrotrends_worker = MacrotrendsWorker(ticker)
 
         self.google_worker.result.connect(lambda df: mostrar_datos_google(self, df))
@@ -300,8 +312,7 @@ def mostrar_todos_los_datos(self):
     self.df_yahoo       = self.yahoo_df
     self.df_macrotrends = self.macrotrends_df
 
-    ticker = self.lineEdit.text().strip()
-    _construir_data_frames(self, ticker=ticker, importados=False)
+    _construir_data_frames(self)
 
     self.balanceButton.setVisible(True)
     self.flujoCajaButton.setVisible(True)
@@ -327,7 +338,7 @@ def mostrar_todos_los_datos(self):
     if not self.data_frames['balance']['macrotrends'].empty:
         _set_table_model(self.tableView_4, self.data_frames['balance']['macrotrends'])
 
-    _actualizar_etiquetas(self, _get_company_name(ticker))
+    _actualizar_etiquetas(self, self.df_yahoo.attrs.get('company_name'))
 
     mostrar_datos_equivalentes(self)
 
@@ -347,26 +358,17 @@ def mostrar_datos_filtrados(self, data_type):
 def display_selected_data(self, data_type):
     if self.df_yahoo.empty:
         return
-    _set_table_model(self.tableView_3, filtrar_datos_yahoo(self.lineEdit.text().strip(), data_type))
+    _set_table_model(self.tableView_3, filtrar_datos_yahoo_importados(self.df_yahoo, data_type))
 
 
 def exportar_datos(self):
-    if not hasattr(self, 'df') or self.df.empty:
+    fuentes = [getattr(self, a, pd.DataFrame()) for a in ('df', 'df_yahoo', 'df_macrotrends')]
+    if all(df.empty for df in fuentes):
         QtWidgets.QMessageBox.warning(None, "Exportar", "No hay datos para exportar.")
         return
 
     google_df = self.df if not self.df.empty else None
-
     yahoo_df = self.df_yahoo if not self.df_yahoo.empty else None
-    if yahoo_df is not None and 'Datos' in yahoo_df.columns:
-        needs_prefix = not any(
-            str(val).startswith(('Income_', 'Cashflow_', 'Balance_'))
-            for val in yahoo_df['Datos'].head(10)
-        )
-        if needs_prefix:
-            ticker = self.lineEdit.text().strip()
-            yahoo_df = YahooFinanceScraper().get_combined_financial_data(ticker)
-
     macrotrends_df = self.df_macrotrends if not self.df_macrotrends.empty else None
     ticker = self.lineEdit.text().strip().upper()
 
@@ -406,7 +408,7 @@ def importar_datos(self):
 
         ticker = os.path.basename(filename).split('.')[0]
 
-        _construir_data_frames(self, importados=True)
+        _construir_data_frames(self)
 
         if not self.data_frames['balance']['google'].empty:
             _set_table_model(self.tableView, self.data_frames['balance']['google'])
@@ -469,8 +471,6 @@ def mostrar_datos_filtrados_importados(self, data_type):
     yahoo_df_filtrado = self.data_frames[data_type]['yahoo']
     if not yahoo_df_filtrado.empty:
         _set_table_model(self.tableView_3, yahoo_df_filtrado)
-    elif hasattr(self, 'df_yahoo') and not self.df_yahoo.empty:
-        _set_table_model(self.tableView_3, self.df_yahoo.head(10))
 
     if not self.data_frames[data_type]['macrotrends'].empty:
         _set_table_model(self.tableView_4, self.data_frames[data_type]['macrotrends'])
@@ -505,7 +505,7 @@ def buscar_yahoo_alternativo(self, ticker):
         return
     self.statusLabel.setText("Buscando datos de Yahoo Finance...")
     try:
-        self.yahoo_alt_worker = YahooWorker(ticker.strip(), 'balance')
+        self.yahoo_alt_worker = YahooWorker(ticker.strip())
         self.yahoo_alt_worker.result.connect(lambda df: actualizar_datos_yahoo(self, df))
         if hasattr(self, 'yahoo_alt_button'):
             self.yahoo_alt_button.setEnabled(False)
@@ -548,6 +548,7 @@ def actualizar_datos_google(self, df):
 
         if not df.empty:
             self.google_df = df
+            self.df = df
 
             if hasattr(self, 'data_frames'):
                 self.data_frames['balance']['google']  = filtrar_datos_google(df, 'balance')
@@ -579,14 +580,14 @@ def actualizar_datos_yahoo(self, df):
 
         if not df.empty:
             self.yahoo_df = df
-            self.yahoo_alt_ticker = self.yahoo_alt_edit.text().strip() if hasattr(self, 'yahoo_alt_edit') else ""
+            self.df_yahoo = df
 
             if hasattr(self, 'data_frames'):
-                self.data_frames['balance']['yahoo']  = filtrar_datos_yahoo(self.yahoo_alt_ticker, 'balance')
-                self.data_frames['cashflow']['yahoo'] = filtrar_datos_yahoo(self.yahoo_alt_ticker, 'cashflow')
-                self.data_frames['income']['yahoo']   = filtrar_datos_yahoo(self.yahoo_alt_ticker, 'income')
+                self.data_frames['balance']['yahoo']  = filtrar_datos_yahoo_importados(df, 'balance')
+                self.data_frames['cashflow']['yahoo'] = filtrar_datos_yahoo_importados(df, 'cashflow')
+                self.data_frames['income']['yahoo']   = filtrar_datos_yahoo_importados(df, 'income')
 
-                filtered_df = filtrar_datos_yahoo(self.yahoo_alt_ticker, 'balance')
+                filtered_df = self.data_frames['balance']['yahoo']
                 if not filtered_df.empty:
                     _set_table_model(self.tableView_3, filtered_df)
 
@@ -611,6 +612,7 @@ def actualizar_datos_macrotrends(self, df):
 
         if not df.empty:
             self.macrotrends_df = df
+            self.df_macrotrends = df
 
             if hasattr(self, 'data_frames'):
                 self.data_frames['balance']['macrotrends']  = filtrar_datos_macrotrends(df, 'balance')

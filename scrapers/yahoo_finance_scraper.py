@@ -27,12 +27,10 @@ class YahooFinanceScraper:
     def get_combined_financial_data(self, ticker):
         """Devuelve balance, income y cashflow concatenados en un solo DataFrame."""
         frames = [self.get_financial_data(ticker, t) for t in ('balance', 'income', 'cashflow')]
-        combined = pd.concat(frames, axis=0)
-        if not combined.empty:
-            combined.reset_index(drop=True, inplace=True)
-        else:
-            combined = pd.DataFrame(columns=["Datos", "2024", "2023", "2022", "2021"])
-        return combined
+        frames = [f for f in frames if not f.empty]
+        if not frames:
+            return pd.DataFrame(columns=["Datos"])
+        return pd.concat(frames, axis=0).reset_index(drop=True)
 
     def get_company_name(self, ticker):
         """Devuelve el nombre largo de la empresa o None si no se encuentra."""
@@ -67,12 +65,12 @@ class YahooFinanceScraper:
 
     def _format_data(self, data):
         """Toma los 4 años más recientes y normaliza la estructura del DataFrame."""
+        # yfinance devuelve las columnas de la más reciente a la más antigua
         data = data.iloc[:, :4].copy()
         data.columns = [str(col.year) for col in data.columns]
-        data.reset_index(inplace=True)
+        data = data.reset_index()
         # El nombre de la primera columna varía; siempre renombramos a 'Datos'
-        data.rename(columns={data.columns[0]: 'Datos'}, inplace=True)
-        return data
+        return data.rename(columns={data.columns[0]: 'Datos'})
 
     def _try_with_suffixes(self, ticker, data_type):
         self.logger.info("Intentando ticker %s con diferentes sufijos de mercado...", ticker)

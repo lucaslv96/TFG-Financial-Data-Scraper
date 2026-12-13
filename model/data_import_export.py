@@ -14,8 +14,7 @@ def export_to_excel(google_df, yahoo_df, macrotrends_df, ticker):
             # Para Google Finance, siempre preservar la estructura del índice convirtiéndolo en una columna 'Datos'
             google_export = google_df.copy()
             # Restablecer el índice para convertir los nombres de las filas en una columna
-            google_export.reset_index(inplace=True)
-            google_export.rename(columns={'index': 'Datos'}, inplace=True)
+            google_export = google_export.reset_index().rename(columns={'index': 'Datos'})
             # Limpiar los prefijos de la columna 'Datos'
             google_export['Datos'] = google_export['Datos'].str.replace(r'^(Income_|Balance_|Cashflow_)', '', regex=True)
             google_export.to_excel(writer, sheet_name='Google Finance', index=False)
@@ -63,8 +62,7 @@ def export_to_sqlite(google_df, yahoo_df, macrotrends_df, ticker):
         # Para Google Finance, siempre preservar la estructura del índice convirtiéndolo en una columna 'Datos'
         google_export = google_df.copy()
         # Restablecer el índice para convertir los nombres de las filas en una columna
-        google_export.reset_index(inplace=True)
-        google_export.rename(columns={'index': 'Datos'}, inplace=True)
+        google_export = google_export.reset_index().rename(columns={'index': 'Datos'})
         # Limpiar los prefijos de la columna 'Datos'
         google_export['Datos'] = google_export['Datos'].str.replace(r'^(Income_|Balance_|Cashflow_)', '', regex=True)
         google_export.to_sql('google_finance', conn, if_exists='replace', index=False)

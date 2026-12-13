@@ -96,73 +96,62 @@ YAHOO_INICIAL = "Yahoo Inicial"
 # Definir constante para el patrón de expresión regular
 NON_NUMERIC_PATTERN = r'[^\d.-]'
 
-_ALL_YEARS = ["2024", "2023", "2022", "2021"]
+# Número máximo de ejercicios que se muestran en la comparativa
+NUM_ANIOS = 4
+TODOS_LOS_ANIOS = "Todos los años"
+
+
+def _es_anio(col):
+    col = str(col)
+    return len(col) == 4 and col.isdigit()
+
+
+def _anios_disponibles(self):
+    """Ejercicios presentes en los datos cargados (de más reciente a más antiguo).
+
+    Se obtienen de las columnas de las tres fuentes en lugar de usar años fijos,
+    de modo que la comparativa se adapta a los últimos ejercicios publicados.
+    """
+    anios = set()
+    for por_fuente in getattr(self, 'data_frames', {}).values():
+        for df in por_fuente.values():
+            anios.update(str(c) for c in df.columns if _es_anio(c))
+    return sorted(anios, reverse=True)[:NUM_ANIOS]
 
 
 # ---------------------------------------------------------------------------
 # Helpers privados
 # ---------------------------------------------------------------------------
 
-def _lookup_yahoo_row(self, data_type, yahoo_value, yahoo_inicial):
-    """Busca la fila de Yahoo para un concepto dado, con fallback a coincidencia parcial."""
-    try:
-        df_y = self.data_frames[data_type]['yahoo']
-        match = df_y.loc[df_y['Datos'] == yahoo_inicial]
-        if not match.empty:
-            return ["Yahoo", yahoo_value] + match.iloc[0].values[1:5].tolist()
-
-        if data_type != 'balance':
-            partial = df_y[df_y['Datos'].str.lower().str.contains(str(yahoo_inicial).lower(), na=False)]
-            if not partial.empty:
-                nombre_real = partial.iloc[0].get('Datos', 'N/A') if 'Datos' in partial.columns else 'N/A'
-                return ["Yahoo", nombre_real] + partial.iloc[0].values[1:5].tolist()
-        elif hasattr(self, 'df_yahoo') and not self.df_yahoo.empty:
-            muestra = self.df_yahoo.head(10).values.flatten().tolist()
-            if len(muestra) >= 5:
-                return ["Yahoo", yahoo_value] + muestra[1:5]
-    except Exception:
-        pass
-    return ["Yahoo", yahoo_value] + ["N/A"] * 4
+def _valores_fila(df, concepto, anios):
+    """Valores por año de la fila cuyo 'Datos' es ``concepto`` (N/A si no existe)."""
+    if df is None or df.empty or 'Datos' not in df.columns:
+        return None
+    match = df.loc[df['Datos'].astype(str) == str(concepto)]
+    if match.empty:
+        return None
+    fila = match.iloc[0]
+    return [fila[a] if a in fila.index and not pd.isna(fila[a]) else "N/A" for a in anios]
 
 
 def _build_interleaved_df(self, source_df, data_type, display_columns):
     """Intercala filas de Google, Yahoo y Macrotrends para un tipo de dato."""
+    anios = [c for c in display_columns if c not in ("Fuente", "Datos")]
+    fuentes = (
+        ("Google",      'google',      GOOGLE_FINANCE, GOOGLE_INICIAL),
+        ("Yahoo",       'yahoo',       YAHOO_FINANCE,  YAHOO_INICIAL),
+        ("Macrotrends", 'macrotrends', MACROTRENDS,    MACROTRENDS_INICIAL),
+    )
     interleaved = []
     for i in range(len(source_df)):
         row = source_df.iloc[i]
-        g_value  = row[GOOGLE_FINANCE];      g_inicial = row[GOOGLE_INICIAL]
-        y_value  = row[YAHOO_FINANCE];       y_inicial = row[YAHOO_INICIAL]
-        m_value  = row[MACROTRENDS];         m_inicial = row[MACROTRENDS_INICIAL]
-
-        try:
-            df_g = self.data_frames[data_type]['google']
-            g_vals = ["Google", g_value] + df_g.loc[df_g['Datos'] == g_inicial].values.flatten().tolist()[1:]
-        except (KeyError, IndexError, ValueError, AttributeError):
-            g_vals = ["Google", g_value] + ["N/A"] * 4
-
-        y_vals = _lookup_yahoo_row(self, data_type, y_value, y_inicial)
-
-        try:
-            df_m = self.data_frames[data_type]['macrotrends']
-            m_vals = ["Macrotrends", m_value] + df_m.loc[df_m['Datos'] == m_inicial].values.flatten().tolist()[1:]
-        except (KeyError, IndexError, ValueError):
-            m_vals = ["Macrotrends", m_value] + ["N/A"] * 4
-
-        for vals in (g_vals, y_vals, m_vals):
-            while len(vals) < 2 + len(_ALL_YEARS):
-                vals.append("N/A")
-
-        keys = ["Fuente", "Datos"] + _ALL_YEARS
-        g_dict = dict(zip(keys, g_vals[:2 + len(_ALL_YEARS)]))
-        y_dict = dict(zip(keys, y_vals[:2 + len(_ALL_YEARS)]))
-        m_dict = dict(zip(keys, m_vals[:2 + len(_ALL_YEARS)]))
-
-        interleaved.extend([
-            [g_dict.get(c, "N/A") for c in display_columns],
-            [y_dict.get(c, "N/A") for c in display_columns],
-            [m_dict.get(c, "N/A") for c in display_columns],
-            [""] * len(display_columns),
-        ])
+        for etiqueta, clave, col_actual, col_inicial in fuentes:
+            df_fuente = self.data_frames.get(data_type, {}).get(clave)
+            valores = _valores_fila(df_fuente, row[col_inicial], anios) or ["N/A"] * len(anios)
+            fila = dict(zip(anios, valores))
+            fila.update({"Fuente": etiqueta, "Datos": row[col_actual]})
+            interleaved.append([fila.get(c, "N/A") for c in display_columns])
+        interleaved.append([""] * len(display_columns))
 
     df = pd.DataFrame(interleaved, columns=display_columns)
     return df[:-1] if not df.empty else df
@@ -210,7 +199,7 @@ def _init_year_filter(self):
             selection-background-color: #4a90d9;
         }
     """)
-    self.year_filter_combobox.addItems(["Todos los años"] + _ALL_YEARS)
+    self.year_filter_combobox.addItem(TODOS_LOS_ANIOS)
     self.year_filter_combobox.currentIndexChanged.connect(lambda: mostrar_datos_equivalentes(self))
 
     filter_frame = QtWidgets.QFrame(self.tab_2)
@@ -238,6 +227,22 @@ def _init_year_filter(self):
     self.tab_2_layout.insertItem(layout_index + 2, spacer)
 
 
+def _actualizar_filtro_anios(self):
+    """Rellena el selector de años con los ejercicios de los datos cargados,
+    conservando la selección actual si sigue existiendo."""
+    combo = self.year_filter_combobox
+    anios = _anios_disponibles(self)
+    actuales = [combo.itemText(i) for i in range(1, combo.count())]
+    if actuales == anios:
+        return
+    seleccion = combo.currentText()
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItems([TODOS_LOS_ANIOS] + anios)
+    combo.setCurrentIndex(max(combo.findText(seleccion), 0))
+    combo.blockSignals(False)
+
+
 def mostrar_datos_equivalentes(self):
     # Mostramos los controles si la búsqueda ha finalizado o hay datos cargados
     should_show_controls = (hasattr(self, 'trabajadores_finalizados') and self.trabajadores_finalizados == 3) or \
@@ -256,9 +261,15 @@ def mostrar_datos_equivalentes(self):
     if not hasattr(self, 'year_filter_combobox') or self.year_filter_combobox is None:
         _init_year_filter(self)
 
-    # Obtener el año seleccionado
-    selected_year = self.year_filter_combobox.currentText() if hasattr(self, 'year_filter_combobox') and self.year_filter_combobox else "Todos los años"
-    
+    # Asegurar que self.data_frames existe antes de usarlo
+    if not hasattr(self, 'data_frames'):
+        self.data_frames = {
+            t: {'google': pd.DataFrame(), 'yahoo': pd.DataFrame(), 'macrotrends': pd.DataFrame()}
+            for t in ('balance', 'cashflow', 'income')
+        }
+
+    _actualizar_filtro_anios(self)
+
     data_manager = DataManager()
     query = '''
         SELECT 
@@ -286,22 +297,15 @@ def mostrar_datos_equivalentes(self):
     income_df = df_equivalentes[df_equivalentes[TIPO] == "income"].drop(columns=[TIPO])
 
     # Determinar qué columnas mostrar según la selección del filtro de años
-    selected_year = self.year_filter_combobox.currentText() if hasattr(self, 'year_filter_combobox') else "Todos los años"
-    if selected_year == "Todos los años":
-        years_columns = ["2024", "2023", "2022", "2021"]  # Actualizado para incluir 2024
+    selected_year = self.year_filter_combobox.currentText()
+    if selected_year == TODOS_LOS_ANIOS:
+        years_columns = _anios_disponibles(self)
     else:
         years_columns = [selected_year]
 
     # Crear las columnas base para los DataFrames intermedios
     base_columns = ["Fuente", "Datos"]
     display_columns = base_columns + years_columns
-
-    # Asegurar que self.data_frames existe antes de usarlo
-    if not hasattr(self, 'data_frames'):
-        self.data_frames = {
-            t: {'google': pd.DataFrame(), 'yahoo': pd.DataFrame(), 'macrotrends': pd.DataFrame()}
-            for t in ('balance', 'cashflow', 'income')
-        }
 
     interleaved_balance_df  = _build_interleaved_df(self, balance_df,  'balance',  display_columns)
     interleaved_cashflow_df = _build_interleaved_df(self, cashflow_df, 'cashflow', display_columns)
