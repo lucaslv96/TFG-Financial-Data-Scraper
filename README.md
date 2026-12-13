@@ -56,6 +56,7 @@ financial_scraper/
 ├── processing/             Filtrado por tipo de estado, tabla comparativa y conversión de valores
 ├── storage/                Base de datos de equivalencias y exportación/importación
 └── ui/                     Interfaz PyQt5 (vistas, controladores y modelos de tabla)
+examples/                   Exportación de ejemplo de AAPL (xlsx y sqlite)
 tests/
 ├── test_*.py               Tests unitarios (sin red ni navegador)
 ├── fixtures/               HTML usado por los tests
@@ -94,6 +95,10 @@ python main.py
 ```
 
 Escribe un ticker y pulsa *Buscar* o Enter. Desde el menú *Archivo* se puede exportar, importar y abrir el diálogo de equivalencias.
+
+### Probar sin conexión
+
+En `examples/` hay una exportación de AAPL generada el 13 de diciembre de 2026 con datos de Google Finance y Yahoo Finance (Macrotrends estaba bloqueada). Abre la aplicación, ve a *Archivo → Importar* y elige `examples/AAPL.xlsx` o `examples/AAPL.sqlite`. Se cargan las tablas, la comparativa y los gráficos sin hacer ninguna búsqueda.
 
 ### Línea de comandos
 
@@ -168,4 +173,4 @@ python tests/manual/performance_tests.py  # tiempos de búsqueda y de exportaci�
 - **Volumen de peticiones:** la aplicación solo carga páginas cuando el usuario busca un ticker. Espera al menos 1 s entre cargas (`DELAY_BETWEEN_REQUESTS`) y si una carga falla hace como máximo 3 intentos, con esperas crecientes entre ellos (`RETRY_ATTEMPTS`).
 - **Verificaciones anti-bots:** no se evitan ni se resuelven. Si una web muestra una, como hace Cloudflare en Macrotrends, la aplicación deja esa fuente y avisa.
 - **Cookies:** la aplicación acepta el aviso de cookies de Google para poder ver la página.
-- **Finalidad:** es un proyecto académico y personal. No está pensado para descargas masivas ni para redistribuir los datos.
+- **Finalidad:** es un proyecto académico y personal. No está pensado para descargas masivas ni para redistribuir los datos. La exportación de `examples/` es una única muestra para probar la aplicación.
