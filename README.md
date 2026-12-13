@@ -41,7 +41,7 @@ Es mi **Trabajo de Fin de Grado** del Grado en Ingeniería Informática en Tecno
 | SQLite (`sqlite3`) | Equivalencias y exportación |
 | openpyxl | Lectura y escritura de Excel |
 | pytest | Tests |
-| GitHub Actions + SonarCloud | Integración continua y análisis de código |
+| GitHub Actions | Integración continua (ejecuta los tests) |
 
 ## Estructura
 
