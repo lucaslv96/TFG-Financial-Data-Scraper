@@ -56,6 +56,7 @@ financial_scraper/
 ├── processing/             Filtrado por tipo de estado, tabla comparativa y conversión de valores
 ├── storage/                Base de datos de equivalencias y exportación/importación
 └── ui/                     Interfaz PyQt5 (vistas, controladores y modelos de tabla)
+packaging/                  Especificación de PyInstaller para el .exe
 examples/                   Exportación de ejemplo de AAPL (xlsx y sqlite)
 tests/
 ├── test_*.py               Tests unitarios (sin red ni navegador)
@@ -69,6 +70,12 @@ data/
 Cada fuente devuelve un resultado con los datos, un aviso opcional y el nombre de la empresa. Si una fuente falla, el error se registra y las demás siguen funcionando.
 
 ## Instalación
+
+### Ejecutable para Windows
+
+En [Releases](https://github.com/lucaslv96/TFG-Financial-Data-Scraper/releases) está `ScraperDatosFinancieros.exe`, que no necesita Python. Solo hace falta tener Firefox instalado y conexión a internet. La carpeta `data` (base de datos y exportaciones) se crea junto al ejecutable. Lo genera el workflow `.github/workflows/release.yml` en un equipo Windows de GitHub Actions al subir una etiqueta `vX.Y.Z`, usando `packaging/ScraperDatosFinancieros.spec` (PyInstaller).
+
+### Desde el código fuente
 
 Requisitos:
 

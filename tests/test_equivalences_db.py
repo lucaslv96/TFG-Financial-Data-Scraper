@@ -49,8 +49,10 @@ def test_editor_rows_list_all_google_fields(db_path):
 
 def test_old_database_is_rebuilt(tmp_path):
     path = tmp_path / "equivalencias.sqlite"
-    with sqlite3.connect(path) as conn:
-        conn.execute("CREATE TABLE google_finance (id INTEGER PRIMARY KEY, tipo_dato TEXT)")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE google_finance (id INTEGER PRIMARY KEY, tipo_dato TEXT)")
+    conn.commit()
+    conn.close()  # en Windows un archivo abierto no se puede renombrar
     db.initialize_database(path)
     assert len(db.load_equivalences(path)) == len(DEFAULT_EQUIVALENCES)
     assert (tmp_path / "equivalencias.sqlite.bak").exists()

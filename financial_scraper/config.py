@@ -5,19 +5,27 @@ aquí en lugar de estar repartido por el código.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Rutas
 # ---------------------------------------------------------------------------
-ROOT_DIR = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    # Ejecutable generado con PyInstaller: los datos se guardan junto al .exe y
+    # los recursos empaquetados se leen de la carpeta temporal de PyInstaller.
+    ROOT_DIR = Path(sys.executable).resolve().parent
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", ROOT_DIR))
+else:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
+    BUNDLE_DIR = ROOT_DIR
 
 DATA_DIR = ROOT_DIR / "data"
 DB_DIR = DATA_DIR / "db"
 DB_PATH = DB_DIR / "equivalencias.sqlite"
 EXPORT_DIR = DATA_DIR / "export"
 
-RESOURCES_DIR = ROOT_DIR / "resources"
+RESOURCES_DIR = BUNDLE_DIR / "resources"
 ICON_PATH = RESOURCES_DIR / "icon.ico"
 
 # ---------------------------------------------------------------------------

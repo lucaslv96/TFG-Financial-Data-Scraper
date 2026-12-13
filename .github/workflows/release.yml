@@ -1,0 +1,58 @@
+name: Release
+
+# Compila el ejecutable de Windows y lo publica como release al subir una etiqueta vX.Y.Z
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+    - name: Setup Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      run: |
+        pip install -r requirements.txt
+        pip install pyinstaller==6.22.3
+
+    - name: Run tests
+      run: pytest -q
+
+    - name: Build executable
+      run: pyinstaller --noconfirm packaging/ScraperDatosFinancieros.spec
+
+    - name: Check executable
+      shell: pwsh
+      run: Get-Item dist/ScraperDatosFinancieros.exe | Format-List Name, Length
+
+    - name: Publish release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v2
+      with:
+        name: Scraper de datos financieros ${{ github.ref_name }}
+        files: dist/ScraperDatosFinancieros.exe
+        body: |
+          Ejecutable para Windows de la aplicación de escritorio.
+
+          Requisitos: Windows 10/11 de 64 bits, Firefox instalado y conexión a internet (Selenium descarga geckodriver la primera vez).
+
+          Los datos (base de datos de equivalencias y exportaciones) se guardan en la carpeta `data` junto al ejecutable.
+          Macrotrends está bloqueada por Cloudflare: la aplicación muestra un aviso y usa Google Finance y Yahoo Finance.
+
+    - name: Upload artifact
+      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ScraperDatosFinancieros
+        path: dist/ScraperDatosFinancieros.exe
